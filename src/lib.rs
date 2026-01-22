@@ -129,6 +129,10 @@ impl SimulatedAnnealing {
     fn calc_ek(&self, clus: usize) -> f32 {
         let ids = self.cluster_rows( clus );
         //println!("I found these cluster gene ids: {:?}",ids);
+        let n = ids.len();
+        if n < 2 {
+            return 0.0;
+        }
         let mut sum = 0.0;
         for i in 0..ids.len() {
             for j in i+1..ids.len() {
@@ -137,62 +141,70 @@ impl SimulatedAnnealing {
             }
         }
         //println!("I found ek {sum}");
-        sum
+        // mean over unordered pairs: C(n,2) = n*(n-1)/2
+        let denom = (n as f32) * ((n - 1) as f32) * 0.5;
+        sum /denom
     }
 
 
     pub fn sa_ok(&mut self, iter: usize, cool: f32) {
-        //let mut clusters_new = self.clusters.clone();
-        if self.k < 2 {
-            // otherwise the while loop later is killing me
-            return
-        }
-        let mut e_new = Vec::<f32>::with_capacity( self.k );
+        if self.k < 2 { return; }
+
+        // energies per cluster
+        let mut e_new = vec![0.0_f32; self.k];
         let mut e_old = vec![0.0_f32; self.k];
-        let mut es_old:f32 = 0.0;
-        for i in 0..self.k{
-            e_new.push( self.calc_ek(i));
-            e_old.push(e_new[i]);
-            es_old += e_new[i];
+
+        for k in 0..self.k {
+            let ek = self.calc_ek(k);   // ideally normalized mean-pairwise
+            e_new[k] = ek;
+            e_old[k] = ek;
         }
 
-        let mut rand = rand::rng();
-        //let normal = Normal::new(0.0,1.0).unwrap();
+        // total (or average) energy - choose one and be consistent
+        let mut es_old = e_old.iter().sum::<f32>() / (self.k as f32);
+
+        let mut rng = rand::rng();
 
         for _ in 0..iter {
-            let row_id = rand.random_range(0..self.data.len());
+            // Optional but recommended: prevent empty clusters
+            // You need a cluster size array for this; shown conceptually:
+            // let sizes = self.cluster_sizes();
+            // pick row_id such that sizes[from_c] > 1
 
-            let mut to_c = rand.random_range(0..self.k);
+            let row_id = rng.random_range(0..self.data.len());
             let from_c = self.clusters[row_id];
+
+            let mut to_c = rng.random_range(0..self.k);
             while to_c == from_c {
-                to_c = rand.random_range(0..self.k);
+                to_c = rng.random_range(0..self.k);
             }
 
+            // propose
             self.clusters[row_id] = to_c;
 
+            // only recompute affected clusters
             e_new[from_c] = self.calc_ek(from_c);
-            e_new[to_c] = self.calc_ek(to_c);
+            e_new[to_c]   = self.calc_ek(to_c);
 
-            let es_new = e_new.iter().sum::<f32>() / e_old.len() as f32;
+            let es_new = e_new.iter().sum::<f32>() / (self.k as f32);
 
-            if es_new < es_old  ||  (-((es_new - es_old) / self.temp)).exp() > rand.random_range(0.0..1.0) { //normal.sample( &mut rand ) {
-                // keep the new cluster and reset the old to new.
-                //println!("Keep {} < {}", es_new, es_old);
+            let de = es_new - es_old;
+            let accept = de <= 0.0
+                || (-(de / self.temp)).exp() > rng.random_range(0.0..1.0);
+
+            if accept {
                 e_old[from_c] = e_new[from_c];
-                e_old[to_c] = e_new[to_c];
+                e_old[to_c]   = e_new[to_c];
                 es_old = es_new;
             } else {
-                // reverse the move.
-                //println!("revers");
+                // revert
                 e_new[from_c] = e_old[from_c];
-                e_new[to_c] = e_old[to_c];
+                e_new[to_c]   = e_old[to_c];
                 self.clusters[row_id] = from_c;
             }
 
             self.temp *= cool;
-            if (self.temp - 0.0).abs() < 1e-8 {
-                break
-            }
+            if self.temp <= 1e-12 { break; }
         }
     }
 
@@ -290,7 +302,7 @@ mod tests {
 
         obj.clusters = (0..8).cycle().take(obj.len()).collect();
 
-        assert_eq!( obj.calc_ek(0), 756.3038, "the distance in cluster 0" );
+        assert_eq!( obj.calc_ek(0), 1.524806, "the distance in cluster 0" );
 
     }
 

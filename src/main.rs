@@ -50,7 +50,7 @@ fn main() {
 
     sim.sa_ok( opts.max_it, opts.cool );
 
-    let _=sim.plot( &opts.outfile );
+    let _= sim.plot( &opts.outfile );
 
     println!("Final state {sim}");
 
